@@ -8,6 +8,10 @@
 #define ROT_SW 12
 #define GP28 28
 #define FULL_SPIN 4096
+#define GP2 2
+#define GP3 3
+#define GP6 6
+#define GP13 13
 
 const int stepping[8][4] = {
     {1, 0, 0, 0},
@@ -19,6 +23,8 @@ const int stepping[8][4] = {
     {0, 0, 0, 1},
     {1, 0, 0, 1}
 };
+
+const int pins[4] = {GP2,GP3,GP6,GP13};
 
 void motor_move(int steps, int direction);
 void calibration(void);
