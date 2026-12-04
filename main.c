@@ -1,7 +1,27 @@
 #include "pico/stdlib.h"
 #include "hardware/uart.h"
+#include <stdio.h>
+#include <stdbool.h>
+#include <string.h>
+#include <math.h>
 
 #define ROT_SW 12
+#define GP28 28
+#define FULL_SPIN 4096
+
+const int stepping[8][4] = {
+    {1, 0, 0, 0},
+    {1, 1, 0, 0},
+    {0, 1, 0, 0},
+    {0, 1, 1, 0},
+    {0, 0, 1, 0},
+    {0, 0, 1, 1},
+    {0, 0, 0, 1},
+    {1, 0, 0, 1}
+};
+
+void motor_move(int steps, int direction);
+void calibration(void);
 
 int main() {
     gpio_init(ROT_SW);
@@ -12,7 +32,65 @@ int main() {
         calibration();
     }
 }
+void motor_move(int steps, int direction) {
+    for (int i=0;i<steps;i++) {
+        if (turn>7) {
+            turn=0;
+        }
+        if (turn<0) {
+            turn=7;
+        }
+        set_step(turn);
+        sleep_ms(5);
+        if (direction>0) {
+            turn++;
+        }else {
+            turn--;
+        }
+    }
+}
 
 void calibration(void) {
+    int previous_state=gpio_get(GP28);
+    int current_state;
+    int open_gate=0;
+    int close_gate=0;
+    int calibration_step=1;
+    int steps=0;
+    int opening_width=0;
+    bool calibration=true;
 
+    while (calibration) {
+        motor_move(1,1);
+        steps++;
+        if (calibration_step==1) {
+            current_state=gpio_get(GP28);
+            if (previous_state==1&&current_state==0) {
+                open_gate=calibration_steps;
+            }
+            if (previous_state==0&&current_state==1) {
+                close_gate=calibration_steps;
+            }
+            if (open_gate>0&&close_gate>0) {
+                opening_width=close_gate-open_gate;
+                middle_of_gate=open_gate+round(opening_width/2);
+                calibration_step=2;
+                /*continue;*/
+            }
+            previous_state=current_state;
+        }
+        if (calibration_step==2) {
+            if (steps==FULL_SPIN) {
+                calibration_step=3;
+                steps=0;
+                /*continue;*/
+            }
+        }
+        if (calibration_step==3) {
+            if (steps==middle_of_gate) {
+                calibration=false;
+            }
+        }
+    }
 }
+
