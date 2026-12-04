@@ -32,7 +32,15 @@ int main() {
         calibration();
     }
 }
+
+void set_step(int step_value) {
+    for (int f = 0; f < 4; f++) {
+        gpio_put(pins[f], stepping[step_value][f]);
+    }
+}
+
 void motor_move(int steps, int direction) {
+    int turn=0;
     for (int i=0;i<steps;i++) {
         if (turn>7) {
             turn=0;
@@ -44,7 +52,7 @@ void motor_move(int steps, int direction) {
         sleep_ms(5);
         if (direction>0) {
             turn++;
-        }else {
+        } else {
             turn--;
         }
     }
@@ -53,11 +61,8 @@ void motor_move(int steps, int direction) {
 void calibration(void) {
     int previous_state=gpio_get(GP28);
     int current_state;
-    int open_gate=0;
-    int close_gate=0;
+    int open_gate,close_gate,middle_of_gate,steps,opening_width=0;
     int calibration_step=1;
-    int steps=0;
-    int opening_width=0;
     bool calibration=true;
 
     while (calibration) {
@@ -66,10 +71,10 @@ void calibration(void) {
         if (calibration_step==1) {
             current_state=gpio_get(GP28);
             if (previous_state==1&&current_state==0) {
-                open_gate=calibration_steps;
+                open_gate=steps;
             }
             if (previous_state==0&&current_state==1) {
-                close_gate=calibration_steps;
+                close_gate=steps;
             }
             if (open_gate>0&&close_gate>0) {
                 opening_width=close_gate-open_gate;
