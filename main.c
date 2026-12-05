@@ -1,15 +1,18 @@
 #include "pico/stdlib.h"
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 #include <math.h>
 
 #define ROT_SW 12
 #define GP28 28
 #define FULL_SPIN 4096
+
 #define GP2 2
 #define GP3 3
 #define GP6 6
 #define GP13 13
+#define GP28 28
 
 const int stepping[8][4] = {
     {1, 0, 0, 0},
@@ -28,9 +31,26 @@ void motor_move(int steps, int direction);
 void calibration(void);
 
 int main() {
+    stdio_init_all();
+
+    while (!stdio_usb_connected()) {
+        sleep_ms(100);
+    }
+
+    printf("USB connected!\n");
+
     gpio_init(ROT_SW);
     gpio_set_dir(ROT_SW, GPIO_IN);
     gpio_pull_up(ROT_SW);
+
+    for (int i = 0; i < 4; i++) {
+        gpio_init(pins[i]);
+        gpio_set_dir(pins[i], GPIO_OUT);
+    }
+
+    gpio_init(GP28);
+    gpio_set_dir(GP28, GPIO_IN);
+    gpio_pull_up(GP28);
 
     if (gpio_get(ROT_SW)==0) {
         calibration();
