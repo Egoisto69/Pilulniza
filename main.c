@@ -2,7 +2,6 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
-#include <math.h>
 
 #define ROT_SW 12
 #define GP28 28
@@ -33,9 +32,7 @@ void calibration(void);
 int main() {
     stdio_init_all();
 
-    while (!stdio_usb_connected()) {
-        sleep_ms(100);
-    }
+    printf("PROGRAM STARTED\n");
 
     printf("USB connected!\n");
 
@@ -52,11 +49,14 @@ int main() {
     gpio_set_dir(GP28, GPIO_IN);
     gpio_pull_up(GP28);
 
-    if (gpio_get(ROT_SW)==0) {
-        calibration();
-    }
+    printf("BUTTON STATE: %d\n", gpio_get(ROT_SW));
+
     while (true) {
-        tight_loop_contents();
+        if (gpio_get(ROT_SW) == 0) {
+            calibration();
+
+            sleep_ms(500);
+        }
     }
 }
 
