@@ -1,6 +1,4 @@
 #include "pico/stdlib.h"
-#include "hardware/uart.h"
-#include <stdio.h>
 #include <stdbool.h>
 #include <string.h>
 #include <math.h>
@@ -67,7 +65,7 @@ void motor_move(int steps, int direction) {
 void calibration(void) {
     int previous_state=gpio_get(GP28);
     int current_state;
-    int open_gate,close_gate,middle_of_gate,steps,opening_width=0;
+    int open_gate = 0,close_gate = 0,middle_of_gate = 0,steps = 0;
     int calibration_step=1;
     bool calibration=true;
 
@@ -83,7 +81,7 @@ void calibration(void) {
                 close_gate=steps;
             }
             if (open_gate>0&&close_gate>0) {
-                opening_width=close_gate-open_gate;
+                int opening_width=close_gate-open_gate;
                 middle_of_gate=open_gate+round(opening_width/2);
                 calibration_step=2;
                 /*continue;*/
