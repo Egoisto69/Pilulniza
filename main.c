@@ -55,6 +55,9 @@ int main() {
     if (gpio_get(ROT_SW)==0) {
         calibration();
     }
+    while (true) {
+        tight_loop_contents();
+    }
 }
 
 void set_step(int step_value) {
@@ -64,7 +67,7 @@ void set_step(int step_value) {
 }
 
 void motor_move(int steps, int direction) {
-    int turn=0;
+    static int turn=0;
     for (int i=0;i<steps;i++) {
         if (turn>7) {
             turn=0;
@@ -102,7 +105,7 @@ void calibration(void) {
             }
             if (open_gate>0&&close_gate>0) {
                 int opening_width=close_gate-open_gate;
-                middle_of_gate=open_gate+round(opening_width/2);
+                middle_of_gate=open_gate+opening_width/2;
                 calibration_step=2;
                 /*continue;*/
             }
