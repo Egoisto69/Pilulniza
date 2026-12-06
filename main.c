@@ -7,9 +7,9 @@
 #define ROT_SW 12
 #define SW0 9
 #define LED_D1 21
-#define GP28 28
-#define FULL_SPIN 4096
+
 #define PILL_TRIGGER 350
+#define STEPS_LIMIT 10000
 
 #define GP2 2
 #define GP3 3
@@ -198,17 +198,17 @@ bool calibration(void)
             /*This part happens only when open_gate and close_gate were found,
              *but before middle_gate will be found
              Only 1 time*/
-            if (open_gate > 0 && close_gate > 0 && middle_of_gate == 0)
+            if (open_gate > 0 && close_gate > 0 && middle_of_gate == 0 && full_spin != 0)
             {
                 /*This part happens only if calibration started from light*/
                 if (close_gate < open_gate)
                 {
                     printf("YES HOLE.\n");
-                    opening_width = (FULL_SPIN - open_gate) + close_gate;
-                    if (open_gate + opening_width / 2 > FULL_SPIN)
+                    opening_width = (full_spin - open_gate) + close_gate;
+                    if (open_gate + opening_width / 2 > full_spin)
                     {
                         printf("AFTER 0 CENTER IS.\n");
-                        middle_of_gate = (opening_width / 2 + open_gate) - FULL_SPIN;
+                        middle_of_gate = (opening_width / 2 + open_gate) - full_spin;
                     }
                     else
                     {
@@ -227,6 +227,10 @@ bool calibration(void)
                 /*continue;*/
             }
             previous_state = current_state;
+            if (steps >= STEPS_LIMIT) {
+                printf("STEPS LIMIT:%d EXCEEDED.\n", steps);
+                return false;
+            }
         }
         /*It always starts from opening edge*/
         if (calibration_step == 2)
@@ -247,7 +251,7 @@ void dispence(void)
 {
     bool led_state = false;
     bool pill_drop = false;
-    for (int s = 0; s <= FULL_SPIN / 8; s++)
+    for (int s = 0; s <= full_spin / 8; s++)
     {
         motor_move(1, 1);
 
