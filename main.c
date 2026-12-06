@@ -33,6 +33,7 @@ const int pins[4] = {GP2,GP3,GP6,GP13};
 
 uint32_t last_time = 0;
 bool led_state = false;
+int full_spin=0;
 
 void motor_move(int steps, int direction);
 
@@ -128,20 +129,36 @@ bool calibration(void) {
     int open_gate = 0, close_gate = 0, middle_of_gate = 0, steps = 0, opening_width = 0;
     int calibration_step = 1;
     bool calibration = true;
+    int start_point=0;
+    int finish_point=0;
     printf("CALIBRATION STARTED. STEP %d: GATE FOUND\n", calibration_step);
     while (calibration) {
         motor_move(1, 1);
         steps++;
         if (calibration_step == 1) {
             current_state = gpio_get(GP28);
+
             if (previous_state == 1 && current_state == 0) {
-                open_gate = steps;
-                printf("OPEN GATE IS %d.\n", open_gate);
+                if (start_point==0) {
+                    start_point=steps;
+                    open_gate=steps;
+                    printf("OPEN GATE IS %d.\n", open_gate);
+                }else {
+                    finish_point=steps;
+                    full_spin=finish_point-start_point;
+
+                    printf("Amount of steps: %d. Width is %d. Middle is %d\n", full_spin, opening_width, middle_of_gate);
+                    steps=0;
+                }
+
             }
             if (previous_state == 0 && current_state == 1) {
                 close_gate = steps;
                 printf("CLOSE GATE IS %d.\n", close_gate);
+                opening_width=close_gate-open_gate;
+                middle_of_gate=opening_width/2;
             }
+            previous_state=current_state;
             if (open_gate > 0 && close_gate > 0) {
                 if (close_gate < open_gate) {
                     printf("YES HOLE.\n");
