@@ -36,6 +36,7 @@ target_link_libraries(${PROJECT_NAME}
         hardware_gpio
         hardware_i2c
         hardware_adc
+        hardware_i2c
 )
 
 # Disable usb output, enable uart output
