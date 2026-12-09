@@ -105,6 +105,7 @@ bool save_state(void);
 LoadResult read_state(void);
 bool clear_eeprom(void);
 void recalibrate(void);
+static void move_to_slot(void);
 /*LoRa-functions*/
 bool send_command(char *command);
 bool try_to_connect_LoRa(void);
@@ -157,11 +158,10 @@ clear_eeprom();
     /*checking whether any data was saved.
      *restoring in case it was saved.*/
     if (load_result==LOAD_FAILED) {
-
         printf("Failed to read data.\n");
+        device_data.current_state = ERROR;
     }
     else if (load_result==LOAD_EMPTY) {
-
         printf("No saved data was found.\n");
     }
     else {
@@ -170,13 +170,13 @@ clear_eeprom();
     }
 
     /*check whether power was lost during motor movement*/
-    if (device_data.motor_was_moving) {
+    if (load_result==LOAD_OK&&device_data.motor_was_moving) {
         printf("The motor was stopped during movement.\n");
-
         recalibrate();
     }
-    else if (device_data.current_state==DISPENCE) {
+    else if (load_result==LOAD_OK&&device_data.current_state==DISPENCE) {
         device_data.current_state=WAIT_TO_DISPENCE;
+        device_data.motor_was_moving=false;
         save_state();
     }
 
@@ -191,39 +191,54 @@ clear_eeprom();
         }
         switch (device_data.current_state) {
             case WAIT_TO_CALIB:
+
                 if (gpio_get(ROT_SW) == 0) {
                     gpio_put(LED_D1,false);
                     device_data.current_state = CALIB;
                     save_state();
                 }
                 break;
+
             case CALIB:
+
                 device_data.motor_was_moving=true;
                 save_state();
+
                 if (calibration()) {
+
                     printf("Calibration successed.\n");
+
                     gpio_put(LED_D1,true);
+
                     device_data.motor_was_moving=false;
                     device_data.is_calibrated=true;
                     device_data.current_state = WAIT_TO_DISPENCE;
                     save_state();
-                } else {
+                }
+                else {
+
+                    printf("Calibration failed.\n");
+
                     device_data.motor_was_moving=false;
                     device_data.is_calibrated=false;
                     device_data.current_state = ERROR;
                     save_state();
-                    printf("Calibration failed.\n");
                 }
                 break;
+
             case WAIT_TO_DISPENCE:
+
                 gpio_put(LED_D1,true);
+
                 if (gpio_get(SW0) == 0) {
                     printf("Dispense started.\n");
                     device_data.current_state = DISPENCE;
                     save_state();
                 }
                 break;
+
             case DISPENCE:
+
                 if (device_data.slots>=7) {
                     device_data.current_state = PILLS_ENDED;
                     device_data.motor_was_moving=false;
@@ -238,23 +253,25 @@ clear_eeprom();
                     device_data.dispensed_count++;
                     device_data.pills_remaining--;
                 }
-                else if (result_of_dispence==DISPENCE_STOPPED) {
+                if (result_of_dispence==DISPENCE_STOPPED) {
                     device_data.current_state=ERROR;
                     device_data.motor_was_moving=false;
                     save_state();
                     break;
                 }
                 device_data.slots++;
-                save_state();
+                device_data.motor_was_moving=false;
                 if (device_data.slots>=7) {
                     device_data.current_state = PILLS_ENDED;
                     save_state();
                 }
-                else {
+                if (device_data.current_state==DISPENCE) {
                     sleep_ms(30000);
                 }
                 break;
+
             case ERROR:
+
                 gpio_put(LED_D1,false);
                 while (true) {
                     gpio_put(LED_D1,true);
@@ -303,10 +320,13 @@ bool calibration(void) {
     bool calibration = true;
     int start_point = 0;
     int finish_point = 0;
+
     printf("Calibration. STEP %d: GATE FOUND & SPIN FINISH.\n", calibration_step);
+
     while (calibration) {
         motor_move(1, 1);
         steps++;
+
         if (calibration_step == 1) {
             current_state = gpio_get(GP28);
             /*This part happens only when sensor notices change from dark to light (Summ. happens only twice per calibration)*/
@@ -324,6 +344,9 @@ bool calibration(void) {
                     device_data.full_spin = finish_point - start_point; /*How much steps in 1 full spin*/
 
                     printf("Amount of steps: %d.\n", device_data.full_spin);
+                    if (device_data.full_spin <= 0) {
+                        return false;
+                    }
                     steps = 0;
 
                     printf("Calibration. STEP %d WAS COMPLETE.\n", calibration_step);
@@ -374,39 +397,73 @@ bool calibration(void) {
             /*steps is 0, so motor should be moved to half of gate*/
             device_data.opening_width = opening_width;
             device_data.middle_of_gate = middle_of_gate;
-            device_data.is_calibrated = true;
+
             if (steps == opening_width / 2) {
                 printf("CALIBRATION. STEP %d WAS COMPLETE.\n", calibration_step);
                 printf("CALIBRATION IS COMPLETE.\n");
+                device_data.is_calibrated = true;
                 return true;
             }
         }
     }
     return false;
 }
+static void move_to_slot(void) {
+    int target=(device_data.slots*device_data.full_spin)/8;
+    motor_move(target,1);
+}
+
+bool restore_position(void) {
+
+    if (device_data.full_spin <= 0||device_data.opening_width <= 0||device_data.middle_of_gate < 0||device_data.middle_of_gate >= device_data.full_spin) {
+        printf("Saved calibration data is invalid.\n");
+        return false;
+    }
+    printf("Restore position.\n");
+
+    int previous_state = gpio_get(GP28);
+    int current_state;
+
+    int steps=0;
+    int opening_edge=-1;
+
+    while (steps < device_data.full_spin) {
+        motor_move(1, 1);
+        steps++;
+        current_state = gpio_get(GP28);
+
+        if (previous_state == 1 && current_state == 0) {
+            opening_edge = steps;
+            printf("Opening edge found at step %d.\n",opening_edge);
+            break;
+        }
+        previous_state = current_state;
+    }
+    if (opening_edge ==-1) {
+        printf("Opening edge was not found.\n");
+        return false;
+    }
+    int steps_to_middle=device_data.opening_width/2;
+    motor_move(steps_to_middle,1);
+    printf("Position restored successfully.\n");
+    return true;
+}
+
 
 DispenceResult dispence(void) {
     bool pill_drop = false;
     device_data.motor_was_moving=true;
+    device_data.dispense_stop=0;
     save_state();
     for (int s = 0; s <= device_data.full_spin / 8; s++) {
         motor_move(1, 1);
 
         for (int j = 0; j < 50; j++) {
-            uint16_t value = adc_read();
-
-            if (value > PILL_TRIGGER) {
+            if (!pill_drop&&adc_read()>PILL_TRIGGER) {
                 printf("Pill was dispensed.\n");
-                pill_drop = true;
-
+                pill_drop=true;
             }
-            if (pill_drop) {
-                sleep_ms(100);
-            }
-            else {
-                sleep_us(100);
-            }
-
+            sleep_ms(1000);
         }
 
         /*if (value > PILL_TRIGGER) {
@@ -424,6 +481,10 @@ DispenceResult dispence(void) {
         }
         return NO_DROP;
     }
+    sleep_ms(5000);
+    return PILL_DROP;
+    device_data.motor_was_moving=false;
+    save_state();
     sleep_ms(5000);
     return PILL_DROP;
 }
@@ -522,7 +583,15 @@ void recalibrate(void) {
     device_data.current_state=CALIB;
     save_state();
 
-    if (calibration()) {
+    bool result;
+
+    if (device_data.full_spin>0&&device_data.opening_width>0) {
+        result=restore_position();
+    }
+    else {
+        result=calibration();
+    }
+    if (result) {
         printf("Recalibrated successfully.\n");
 
         device_data.motor_was_moving=false;
