@@ -72,6 +72,12 @@ typedef enum {
     DISPENCE_STOPPED
 } DispenceResult;
 
+typedef enum {
+    LOAD_OK,
+    LOAD_EMPTY,
+    LOAD_FAILED
+} LoadResult;
+
 typedef struct {
     State current_state;
     bool is_calibrated;
@@ -83,6 +89,8 @@ typedef struct {
     int full_spin;
     int middle_of_gate;
     int opening_width;
+    int dispense_stop;
+    int motor_step;
 } Data;
 
 Data device_data;
@@ -91,11 +99,12 @@ void motor_move(int steps, int direction);
 bool calibration(void);
 DispenceResult dispence(void);
 void set_step(int step_value);
-void eeprom_write(uint16_t addr, const uint8_t *data, int length);
-void eeprom_read(uint16_t addr, uint8_t *data, int length);
-void save_state(void);
-bool read_state(void);
-void clear_eeprom(void);
+bool eeprom_write(uint16_t addr, const uint8_t *data, int length);
+bool eeprom_read(uint16_t addr, uint8_t *data, int length);
+bool save_state(void);
+LoadResult read_state(void);
+bool clear_eeprom(void);
+void recalibrate(void);
 /*LoRa-functions*/
 bool send_command(char *command);
 bool try_to_connect_LoRa(void);
@@ -130,8 +139,6 @@ int main() {
 clear_eeprom();
     */
 
-
-
     gpio_pull_up(SDA_PIN);
     gpio_pull_up(SCL_PIN);
 
@@ -146,26 +153,29 @@ clear_eeprom();
 
     printf("BUTTON STATE: %d\n", gpio_get(ROT_SW));
 
-    bool restored_data=read_state();
+    LoadResult load_result=read_state();
     /*checking whether any data was saved.
      *restoring in case it was saved.*/
-    if (!restored_data) {
-        save_state();
-        printf("No saved data.\n");
-    }else {
-        printf("Saved data restored.\n");
+    if (load_result==LOAD_FAILED) {
+
+        printf("Failed to read data.\n");
+    }
+    else if (load_result==LOAD_EMPTY) {
+
+        printf("No saved data was found.\n");
+    }
+    else {
+
+        printf("Saved data was found.\n");
     }
 
     /*check whether power was lost during motor movement*/
     if (device_data.motor_was_moving) {
         printf("The motor was stopped during movement.\n");
 
-        device_data.motor_was_moving=false;
-        device_data.is_calibrated=false;
-        device_data.current_state=CALIB;
-
-        save_state();
-    }else if (device_data.current_state==DISPENCE) {
+        recalibrate();
+    }
+    else if (device_data.current_state==DISPENCE) {
         device_data.current_state=WAIT_TO_DISPENCE;
         save_state();
     }
@@ -191,7 +201,7 @@ clear_eeprom();
                 device_data.motor_was_moving=true;
                 save_state();
                 if (calibration()) {
-                    printf("Calibration successes.\n");
+                    printf("Calibration successed.\n");
                     gpio_put(LED_D1,true);
                     device_data.motor_was_moving=false;
                     device_data.is_calibrated=true;
@@ -208,7 +218,7 @@ clear_eeprom();
             case WAIT_TO_DISPENCE:
                 gpio_put(LED_D1,true);
                 if (gpio_get(SW0) == 0) {
-                    printf("DISPENCE STARTED.\n");
+                    printf("Dispense started.\n");
                     device_data.current_state = DISPENCE;
                     save_state();
                 }
@@ -216,6 +226,7 @@ clear_eeprom();
             case DISPENCE:
                 if (device_data.slots>=7) {
                     device_data.current_state = PILLS_ENDED;
+                    device_data.motor_was_moving=false;
                     save_state();
                     break;
                 }
@@ -226,8 +237,10 @@ clear_eeprom();
                 if (result_of_dispence==PILL_DROP) {
                     device_data.dispensed_count++;
                     device_data.pills_remaining--;
-                }else if (result_of_dispence==DISPENCE_STOPPED) {
+                }
+                else if (result_of_dispence==DISPENCE_STOPPED) {
                     device_data.current_state=ERROR;
+                    device_data.motor_was_moving=false;
                     save_state();
                     break;
                 }
@@ -236,8 +249,20 @@ clear_eeprom();
                 if (device_data.slots>=7) {
                     device_data.current_state = PILLS_ENDED;
                     save_state();
-                }else{sleep_ms(30000);}
+                }
+                else {
+                    sleep_ms(30000);
+                }
                 break;
+            case ERROR:
+                gpio_put(LED_D1,false);
+                while (true) {
+                    gpio_put(LED_D1,true);
+                    sleep_ms(5000);
+                    gpio_put(LED_D1,false);
+                    sleep_ms(500);
+                }
+            break;
         }
     }
 }
@@ -249,20 +274,22 @@ void set_step(int step_value) {
 }
 
 void motor_move(int steps, int direction) {
-    static int turn = 0;
     for (int i = 0; i < steps; i++) {
-        if (turn > 7) {
-            turn = 0;
+        if (device_data.motor_step > 7) {
+            device_data.motor_step = 0;
         }
-        if (turn < 0) {
-            turn = 7;
+        if (device_data.motor_step < 0) {
+            device_data.motor_step = 7;
         }
-        set_step(turn);
+        if (device_data.current_state==DISPENCE) {
+            device_data.dispense_stop++;
+        }
+        set_step(device_data.motor_step);
         sleep_ms(5);
         if (direction > 0) {
-            turn++;
+            device_data.motor_step++;
         } else {
-            turn--;
+            device_data.motor_step--;
         }
     }
 }
@@ -276,7 +303,7 @@ bool calibration(void) {
     bool calibration = true;
     int start_point = 0;
     int finish_point = 0;
-    printf("CALIBRATION STARTED. STEP %d: GATE FOUND & SPIN FINISH.\n", calibration_step);
+    printf("Calibration. STEP %d: GATE FOUND & SPIN FINISH.\n", calibration_step);
     while (calibration) {
         motor_move(1, 1);
         steps++;
@@ -288,7 +315,7 @@ bool calibration(void) {
                 if (start_point == 0) {
                     start_point = steps;
                     open_gate = steps;
-                    printf("OPEN GATE IS %d.\n", open_gate);
+                    printf("Open gate is %d.\n", open_gate);
                 }
                 /*This part happens only when sensor notices change is found for second time.
                  *It's always the end of first calibration step*/
@@ -299,16 +326,16 @@ bool calibration(void) {
                     printf("Amount of steps: %d.\n", device_data.full_spin);
                     steps = 0;
 
-                    printf("CALIBRATION. STEP %d WAS COMPLETE.\n", calibration_step);
+                    printf("Calibration. STEP %d WAS COMPLETE.\n", calibration_step);
                     calibration_step = 2;
 
-                    printf("CALIBRATION. STEP %d: FOCUS TO GATE.\n", calibration_step);
+                    printf("Calibration. STEP %d: FOCUS TO GATE.\n", calibration_step);
                 }
             }
             /*This part happens only when sensor notices change from light to dark for 1 time*/
             if (previous_state == 0 && current_state == 1 && close_gate == 0) {
                 close_gate = steps;
-                printf("CLOSE GATE IS %d.\n", close_gate);
+                printf("Close gate is %d.\n", close_gate);
             }
 
             /*This part happens only when open_gate and close_gate were found,
@@ -369,11 +396,16 @@ DispenceResult dispence(void) {
             uint16_t value = adc_read();
 
             if (value > PILL_TRIGGER) {
-                printf("PILL WAS DISPENCED\n");
+                printf("Pill was dispensed.\n");
                 pill_drop = true;
 
             }
-            if (pill_drop) {sleep_ms(100);} else {sleep_us(100);}
+            if (pill_drop) {
+                sleep_ms(100);
+            }
+            else {
+                sleep_us(100);
+            }
 
         }
 
@@ -383,10 +415,8 @@ DispenceResult dispence(void) {
             sleep_ms(100);
         }*/
     }
-    device_data.motor_was_moving=false;
-    save_state();
     if (!pill_drop) {
-        printf("PILL WAS NOT DISPENCED\n");
+        printf("Pill was not dispensed.\n");
         for (int i = 0; i < 10; i++) {
             led_state = !led_state;
             gpio_put(LED_D1, led_state);
@@ -400,48 +430,66 @@ DispenceResult dispence(void) {
 
 /*saving current state*/
 
-void eeprom_write(uint16_t addr, const uint8_t *data, int length) {
+bool eeprom_write(uint16_t addr, const uint8_t *data, int length) {
     uint8_t state_buf[66];
     state_buf[0]=addr>>8;
     state_buf[1]=addr&0xFF;
     for (int i=0; i<length;i++) {
         state_buf[i+2]=data[i];
     }
-    i2c_write_blocking(I2C_PORT, EEPROM_AD, state_buf, length+2, false);
+    int result=i2c_write_blocking(I2C_PORT, EEPROM_AD, state_buf, length+2, false);
     sleep_ms(10);
+    return result==length+2;
 }
 
 
-void eeprom_read(uint16_t addr, uint8_t *data, int length) {
-    uint8_t state_buf[130];
+bool eeprom_read(uint16_t addr, uint8_t *data, int length) {
+    uint8_t state_buf[2];
     state_buf[0]=addr>>8;
     state_buf[1]=addr&0xFF;
-    i2c_write_blocking(I2C_PORT, EEPROM_AD, state_buf, 2, true);
-    i2c_read_blocking(I2C_PORT, EEPROM_AD, data, length, false);
+    int address_result=i2c_write_blocking(I2C_PORT, EEPROM_AD, state_buf, 2, true);
+    if (address_result!=2) {
+        return false;
+    }
+    int read_result=i2c_read_blocking(I2C_PORT, EEPROM_AD, data, length, false);
+    return read_result==length;
 }
 
 /*saving all the data*/
-void save_state(void) {
+bool save_state(void) {
+    uint16_t data_isnt_saved=0;
     uint16_t data_is_saved=EEPROM_SAVED_DATA;
-    eeprom_write(DEVICE_STATE_AD, (const uint8_t *)&data_is_saved, sizeof(data_is_saved));
-    eeprom_write(DEVICE_STATE_AD+sizeof(data_is_saved), (const uint8_t *)&device_data, sizeof(device_data));
+    if (!eeprom_write(DEVICE_STATE_AD, (const uint8_t *)&data_isnt_saved, sizeof(data_isnt_saved))) {
+        return false;
+    }
+    if (!eeprom_write(DEVICE_STATE_AD+sizeof(data_is_saved), (const uint8_t *)&device_data, sizeof(device_data))) {
+        return false;
+    }
+    if (!eeprom_write(DEVICE_STATE_AD, (const uint8_t *)&data_is_saved, sizeof(data_is_saved))) {
+        return false;
+    }
+    return true;
 }
 /*reading whether any data about states was saved*/
 
-bool read_state(void) {
+LoadResult read_state(void) {
     uint16_t was_data_saved;
     /*beggining address is provided.
      *eeprom receives a request to read data starting from this address.
      *eeprom sends bytes to PIco. Pico stores these bytes
      *in the was_data_saved variable*/
-    eeprom_read(DEVICE_STATE_AD, (uint8_t*)&was_data_saved, sizeof(was_data_saved));
+    if (!eeprom_read(DEVICE_STATE_AD, (uint8_t*)&was_data_saved, sizeof(was_data_saved))) {
+        return LOAD_FAILED;
+    }
     /*if the received data=0xABCD, means data was previously saved.*/
     if (was_data_saved==EEPROM_SAVED_DATA) {
         /*read the saved devise_data from eeprom.
          *the reading starts the two bytes.
          *pico receives the bytes and restores the device_data.*/
-        eeprom_read(DEVICE_STATE_AD+sizeof(was_data_saved),(uint8_t*)&device_data, sizeof(device_data));
-        return true;
+        if (!eeprom_read(DEVICE_STATE_AD+sizeof(was_data_saved),(uint8_t*)&device_data, sizeof(device_data))) {
+            return LOAD_FAILED;
+        }
+        return LOAD_OK;
     }
     else {
         /*no saved data was found*/
@@ -455,13 +503,42 @@ bool read_state(void) {
         device_data.full_spin=0;
         device_data.middle_of_gate=0;
         device_data.opening_width=0;
+        device_data.dispense_stop=0;
+        device_data.motor_step=0;
     }
-    return false;
+    return LOAD_EMPTY;
 }
 
-void clear_eeprom(void) {
+bool clear_eeprom(void) {
     uint16_t empty = 0;
-    eeprom_write(DEVICE_STATE_AD, (const uint8_t *)&empty, sizeof(empty));
+    return eeprom_write(DEVICE_STATE_AD, (const uint8_t *)&empty, sizeof(empty));
+}
+
+void recalibrate(void) {
+    printf("Recalibrating...\n");
+
+    device_data.motor_was_moving=true;
+    device_data.is_calibrated=false;
+    device_data.current_state=CALIB;
+    save_state();
+
+    if (calibration()) {
+        printf("Recalibrated successfully.\n");
+
+        device_data.motor_was_moving=false;
+        device_data.is_calibrated=true;
+        device_data.current_state=WAIT_TO_DISPENCE;
+
+        save_state();
+    }
+    else {
+        printf("Recalibrated failure.\n");
+
+        device_data.motor_was_moving=false;
+        device_data.is_calibrated=false;
+        device_data.current_state=ERROR;
+        save_state();
+    }
 }
 
 bool try_to_connect_LoRa(void)
@@ -477,6 +554,7 @@ bool try_to_connect_LoRa(void)
     }
     return false;
 }
+
 
 /*bool send_command(char *command)
 {
