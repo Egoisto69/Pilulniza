@@ -18,9 +18,9 @@
 #define DEVICE_STATE_AD 0x0000
 #define EEPROM_SAVED_DATA 0xABCD
 
-#define PILL_TRIGGER 350
+#define PILL_TRIGGER 40
 #define STEPS_LIMIT 10000
-#define DISPENSE_INTERVAL 30000000
+#define DISPENSE_INTERVAL 5000000
 
 #define GP2 2
 #define GP3 3
@@ -28,6 +28,14 @@
 #define GP13 13
 #define GP27 27
 #define GP28 28
+
+/*LoRa-globals*/
+#define UART_ID uart1
+#define UART_TX 4
+#define UART_RX 5
+#define BAUD_RATE 9600
+#define BUFFER_SIZE 100
+#define TIMEOUT 500000
 
 const int stepping[8][4] = {
     {1, 0, 0, 0},
@@ -45,6 +53,9 @@ const int pins[4] = {GP2,GP3,GP6,GP13};
 uint32_t last_time = 0;
 uint32_t last_dispense_time=0;
 bool led_state=false;
+
+/*LoRa-variables*/
+char response[BUFFER_SIZE];
 
 typedef enum {
     WAIT_TO_CALIB,
@@ -84,6 +95,10 @@ void eeprom_write(uint16_t addr, const uint8_t *data, int length);
 void eeprom_read(uint16_t addr, uint8_t *data, int length);
 void save_state(void);
 bool read_state(void);
+void clear_eeprom(void);
+/*LoRa-functions*/
+bool send_command(char *command);
+bool try_to_connect_LoRa(void);
 
 int main() {
     stdio_init_all();
@@ -110,6 +125,12 @@ int main() {
 
     gpio_set_function(SDA_PIN, GPIO_FUNC_I2C);
     gpio_set_function(SCL_PIN, GPIO_FUNC_I2C);
+
+    /* CLEAR DATA FROM EEPROM
+clear_eeprom();
+    */
+
+
 
     gpio_pull_up(SDA_PIN);
     gpio_pull_up(SCL_PIN);
@@ -170,7 +191,7 @@ int main() {
                 device_data.motor_was_moving=true;
                 save_state();
                 if (calibration()) {
-                    printf("Calibration started.\n");
+                    printf("Calibration successes.\n");
                     gpio_put(LED_D1,true);
                     device_data.motor_was_moving=false;
                     device_data.is_calibrated=true;
@@ -344,13 +365,23 @@ DispenceResult dispence(void) {
     for (int s = 0; s <= device_data.full_spin / 8; s++) {
         motor_move(1, 1);
 
-        uint16_t value = adc_read();
+        for (int j = 0; j < 50; j++) {
+            uint16_t value = adc_read();
 
-        if (value < PILL_TRIGGER) {
+            if (value > PILL_TRIGGER) {
+                printf("PILL WAS DISPENCED\n");
+                pill_drop = true;
+
+            }
+            if (pill_drop) {sleep_ms(100);} else {sleep_us(100);}
+
+        }
+
+        /*if (value > PILL_TRIGGER) {
             printf("PILL WAS DISPENCED\n");
             pill_drop = true;
-            sleep_ms(250);
-        }
+            sleep_ms(100);
+        }*/
     }
     device_data.motor_was_moving=false;
     save_state();
@@ -427,3 +458,32 @@ bool read_state(void) {
     }
     return false;
 }
+
+void clear_eeprom(void) {
+    uint16_t empty = 0;
+    eeprom_write(DEVICE_STATE_AD, (const uint8_t *)&empty, sizeof(empty));
+}
+
+bool try_to_connect_LoRa(void)
+{
+    for (int i = 0; i < 5; i++)
+    {
+        printf("CHECKING CONNECTION. Attempt:%d\n", i + 1);
+
+        if (send_command("AT") && strstr(response, "+AT: OK") != NULL)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/*bool send_command(char *command)
+{
+    memset(response, 0, BUFFER_SIZE);
+
+    uart_puts(UART_ID, command);
+    uart_puts(UART_ID, "\r\n");
+
+    return uart_read_string(response);
+}*/
